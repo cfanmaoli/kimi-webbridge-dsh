@@ -15,22 +15,52 @@ name: publish
 #     no message. Check the published runtimes after a dsh update and add the missing
 #     tuple with:
 #       npm view @deepseek-ai/dsh dist-tags --json
+#
+# Publishing uses npm trusted publishing (OIDC) — there is no npm token in this repo.
+# GitHub hands the runner a short-lived identity, npm checks it against the trusted
+# publisher registered once on npmjs.com (package Settings -> Trusted Publisher):
+#   Organization or user: cfanmaoli
+#   Repository:           kimi-webbridge-dsh
+#   Workflow filename:    publish.yml
+#   Environment name:     (empty)
+#   Allowed actions:      Allow npm publish
+# Consequences for edits to this file: the filename must stay publish.yml, the job must
+# keep "permissions: id-token: write", setup-node must keep registry-url (the OIDC
+# token exchange needs it) and the publish step must not send NODE_AUTH_TOKEN. npm must
+# be >= 11.5.1, so the workflow upgrades the runner's bundled npm before publishing.
+# A release whose publish step failed can be retried from the default branch with
+#   gh workflow run publish.yml --ref main
+# as long as package.json still carries the unpublished version.
 on:
   # npm publish runs only when a stable GitHub Release is published;
   # pushing a tag alone (git push --tags) does NOT trigger this workflow.
   release:
     types: [released]
+  # Manual retry for a release whose publish step failed (same commit checked out is
+  # not required: every publish is version-gated by the step below).
+  workflow_dispatch:
+
+permissions:
+  id-token: write # OIDC identity exchange with npm; without it publishing is denied
+  contents: read
 
 jobs:
   publish:
+    # Trusted publishing works on cloud-hosted runners only.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+          # Required for the OIDC token exchange, even though no token is written.
           registry-url: https://registry.npmjs.org
       - run: npm ci || npm install
+      # Trusted publishing needs npm >= 11.5.1; node 22 ships npm 10.x.
+      - name: Upgrade npm for trusted publishing
+        run: |
+          npm install -g npm@^11.5.1
+          npm --version
       - name: Quick load/regression check
         run: npm run check
       # Informational: the vendored skill is pinned on purpose, so a stale copy must
@@ -38,7 +68,19 @@ jobs:
       - name: Report upstream skill drift
         continue-on-error: true
         run: node scripts/fetch-upstream-skill.mjs --check
+      # Idempotency: a re-run (or a manually dispatched run) must not fail with 403 on
+      # an already-published version.
+      - name: Check the registry for this version
+        id: registry
+        run: |
+          version=$(node -p "require('./package.json').version")
+          published=$(npm view "kimi-webbridge-dsh@$version" version 2>/dev/null || true)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          if [ "$published" = "$version" ]; then
+            echo "::notice::kimi-webbridge-dsh@$version is already on npm, skipping publish"
+          fi
       - name: Publish to npm
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        if: steps.registry.outputs.published != steps.registry.outputs.version
+        # --provenance is free with OIDC and records the build's origin.
+        run: npm publish --provenance
