@@ -3,7 +3,7 @@ name: kimi-webbridge
 description: |
   Operate websites in the user's real browser with existing login sessions: read pages, interact, capture screenshots, and automate browser workflows. Also use when building a reusable website CLI or script through Kimi WebBridge.
 metadata:
-  version: "2.0.39"
+  version: "2.0.41"
 ---
 
 # Kimi Browser Extension (formerly Kimi WebBridge)
@@ -111,12 +111,24 @@ With lifecycle support:
 1. Keep the `workId` returned by browser tools for the current segment. All parallel workers share the session, but each must keep its own target tabId and pass it on page operations; the session current-page cursor is not worker-local. Platform CLI browser clients do this automatically. Only the coordinator finishes the segment after every worker has settled. If a CLI returned only business data, call `list_tabs` in that session after all workers settle to obtain the current `workId`.
 2. Record findings and source URLs before finishing research. Use `mark_tab` with `keep:"deliverable"` when the live page is useful to the user (an application, form, editor, or requested page), and `keep:"handoff"` before waiting for login, confirmation, or a manual step. Users need not ask for these technical distinctions.
 3. When research succeeds, call `finish_browser_work` with that segment's `workId`. It closes ordinary task-created pages, preserves existing user pages and handoffs, and releases foreground/deliverable pages from cleanup. Use `keep_group:true` only when the user requests the whole group. A later browser segment gets a new `workId`.
-4. On stop, error, disconnect, or incomplete work, retain pages for recovery. Actual reuse resumes a handoff page; unrelated messages do not consume it.
-5. An explicit user request to close the task's remaining temporary pages uses `close_session` with `mode:"explicit"`. It still excludes existing user pages. To close a specific user page, use `close_tab` only when that action is requested.
+4. Check `success` and `failedTabs`; failed pages remain recorded for retry. A stale work ID closes nothing. Report actual closure counts. Finishing browser work does not end the chat.
+5. Once the whole task's answer and source URLs are ready and every worker has settled, run [Residual group cleanup](#residual-group-cleanup) when `remainingTabIds` or `failedTabs` is non-empty.
+6. On stop, error, disconnect, or incomplete work, retain pages for recovery. Actual reuse resumes a handoff page; unrelated messages do not consume it.
+7. An explicit user request to close the task's remaining temporary pages uses `close_session` with `mode:"explicit"`. It still excludes existing user pages. To close a specific user page, use `close_tab` only when that action is requested.
 
-Check `success` and `failedTabs`; failed pages remain recorded for retry. A stale work ID closes nothing. Report actual closure counts. Finishing browser work does not end the chat.
+Without the capability, keep the existing browser tools usable and leave pages open after ordinary completion. Do not send new lifecycle calls or use legacy `close_session` for automatic cleanup. Before delivering the final answer, call `list_tabs`; when any tab has `borrowed:false`, run [Residual group cleanup](#residual-group-cleanup). For an explicit request to close task pages, legacy `close_session` remains available; verify remaining pages with `list_browser_tabs` because older extensions return only a count. Mention an upgrade only when needed to explain unavailable automatic cleanup.
 
-Without the capability, keep the existing browser tools usable and leave pages open after ordinary completion. Do not send new lifecycle calls or use legacy `close_session` for automatic cleanup. For an explicit request to close task pages, legacy `close_session` remains available; verify remaining pages with `list_browser_tabs` because older extensions return only a count. Mention an upgrade only when needed to explain unavailable automatic cleanup.
+#### Residual group cleanup
+
+When the task succeeds and its answer is ready, task-owned pages can still remain in the group: handoffs waiting for login or confirmation, leftovers from earlier interrupted segments, failed closures, or pages opened on a runtime without lifecycle support. Offer one-click cleanup once before delivering the final answer:
+
+1. Skip this prompt when no task-owned pages remain, when the task stopped or failed, or when the user already asked to keep the whole group.
+2. Only the coordinator asks, at most once per task turn:
+   - **Host has `AskUserQuestion` and allows interactive prompts**: call `AskUserQuestion` with one question in the user's language, e.g. `本次任务还剩 N 个打开的标签页，需要一键关闭吗？` (`N` = count of task-owned pages). Put `一键关闭 (Recommended)` (`Close remaining task pages`) first and `保留页面` (`Keep pages open`) second.
+   - **Host is in auto/non-interactive mode or forbids `AskUserQuestion`**: leave the pages open and state the remaining count in the final reply.
+   - **Host has no `AskUserQuestion`**: leave the pages open and ask the same question in one sentence at the end of the final reply.
+3. Only when the user chooses `一键关闭`, call `close_session` with `{"mode":"explicit"}` (or legacy `close_session` without `mode` when `capabilities.tab_lifecycle` is absent) and report the actual closed count. Existing user pages and already delivered pages stay open.
+4. When the user chooses `保留页面`, dismisses the prompt, or returns empty answers, leave all pages untouched. Use `finish_browser_work` with `keep_group:true` only when the user explicitly asks to keep the whole group permanently.
 
 ## Reading pages
 
