@@ -15,6 +15,11 @@ name: publish
 #     no message. Check the published runtimes after a dsh update and add the missing
 #     tuple with:
 #       npm view @deepseek-ai/dsh dist-tags --json
+#   - dsh 0.3 moved tool lookup behind a root registry: ctx.tools.get()/getAll() throw
+#     TOOL_REGISTRY_UNAVAILABLE unless a native or PTC registry called setRoot(). Tool
+#     registration is unaffected, and this plugin only registers (plus one prompt
+#     section of its own), so 0.3 needed no code change — keep it that way unless a
+#     feature genuinely has to look a tool up.
 #
 # Publishing uses npm trusted publishing (OIDC) — there is no npm token in this repo.
 # GitHub hands the runner a short-lived identity, npm checks it against the trusted
