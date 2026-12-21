@@ -21,7 +21,7 @@ To update:
 
 ```bash
 npm run fetch-skill                 # vendor the latest release
-node scripts/fetch-upstream-skill.mjs --version v2.0.41   # or pin one
+node scripts/fetch-upstream-skill.mjs --version v2.0.44   # or pin one
 node scripts/fetch-upstream-skill.mjs --check             # fail only when the instructions changed
 ```
 
